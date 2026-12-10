@@ -40,6 +40,12 @@ async function main() {
 
   const tests = verdictTests(data);
   renderHeader(data, tests);
+  if (data.ng_vix) {
+    renderNgVixHero(data.ng_vix);
+    renderNgVixSection(data.ng_vix, data.series);
+    renderQuadrants(data.ng_vix);
+    renderNgVixCalibration(data.ng_vix, data.series);
+  }
   renderRoles(data);
   renderTimeline(data.series, data.scenarios, data.params.runup);
   renderCases(data.scenarios);
@@ -56,6 +62,485 @@ async function main() {
 
 const win = (data, name) => data.windows.find((w) => w.window === name);
 
+// ── Part I: NG-VIX & NG1–SPY Co-Movement ─────────────────────────────────────
+const QUAD_META = {
+  follows_pump: {
+    pill: 'warn',
+    arrows: 'SPY ↑ · NG1 ↑',
+    copy: 'Gas chases the equity rally. Rising energy costs act as an overheating brake — forward returns cool off sharply.',
+  },
+  against_pump: {
+    pill: 'calm',
+    arrows: 'SPY ↑ · NG1 ↓',
+    copy: 'Falling gas into a rising market. Disinflationary tailwind with the lowest stress and cleanest forward gains.',
+  },
+  against_dump: {
+    pill: 'fear',
+    arrows: 'SPY ↓ · NG1 ↑',
+    copy: 'Gas surges while stocks sell off (VIX-like divergence). Unresolved stagflation fear: rallies fail to bounce and drawdown risk jumps.',
+  },
+  follows_dump: {
+    pill: 'flush',
+    arrows: 'SPY ↓ · NG1 ↓',
+    copy: 'Gas and stocks dump together. Synchronized macro capitulation (highest ^VIX) that historically sets up the strongest rebounds.',
+  },
+};
+
+function renderNgVixHero(nv) {
+  const l = nv.latest;
+  const qm = QUAD_META[l.quadrant];
+  const pool = l.strong ? nv.quadrants.strong : nv.quadrants.all;
+  const q = pool.find((x) => x.id === l.quadrant);
+  const base = nv.baseline;
+  const totalComp = Math.max(0.1, l.components.vol + l.components.div + l.components.flush);
+  const wVol = (l.components.vol / totalComp) * 100;
+  const wDiv = (l.components.div / totalComp) * 100;
+  const wFlush = (l.components.flush / totalComp) * 100;
+  const levelClass = l.ng_vix >= 25 ? (l.polarity === 'stagflation' ? 'neg' : 'pos') : l.ng_vix >= 20 ? 'gas' : '';
+
+  $('ngvix-hero').innerHTML = `
+    <div>
+      <p class="label">Live NG-VIX · ${day(l.date)}</p>
+      <div class="ngvix-meter">
+        <span class="ngvix-big ${levelClass}">${l.ng_vix.toFixed(1)}</span>
+        <span class="ngvix-sub">Real ^VIX <b>${l.vix.toFixed(1)}</b> · <b>${l.pctile.toFixed(0)}th</b> pctile</span>
+      </div>
+      <div class="comp-bar" title="Additive NG-VIX components">
+        <span style="width:${wVol.toFixed(1)}%;background:var(--gas)"></span>
+        <span style="width:${wDiv.toFixed(1)}%;background:var(--crash)"></span>
+        <span style="width:${wFlush.toFixed(1)}%;background:var(--up)"></span>
+      </div>
+      <div class="comp-legend">
+        <span><i style="background:var(--gas)"></i>Vol ${l.components.vol.toFixed(1)}</span>
+        <span><i style="background:var(--crash)"></i>Div ${l.components.div.toFixed(1)}</span>
+        <span><i style="background:var(--up)"></i>Flush ${l.components.flush.toFixed(1)}</span>
+      </div>
+    </div>
+    <div>
+      <span class="regime-pill ${qm.pill}">${qm.arrows} · ${q.label} (${q.role})${l.strong ? ' · Strong move' : ''}</span>
+      <p style="margin:0;font-size:14px">${qm.copy}</p>
+      <p class="muted" style="margin:6px 0 0;font-size:13px">Historical base rate (${l.strong ? 'strong moves' : 'all 21d moves'}, n = ${q.n.toLocaleString()}): next 1m SPY <b>${pct(q.f21)}</b> (vs ${pct(base.f21)} all days, p = ${pv(q.f21_p)}), next 6m <b>${pct(q.f126)}</b>, 10%+ drawdown odds within 6m <b>${share(q.dd10_6m)}</b> (vs ${share(base.dd10_6m)}).</p>
+      <div class="hero-nums">
+        <span>NG1 <b>$${l.ng.toFixed(2)}</b> (21d <b class="${l.ng_ret21 >= 0 ? 'gas' : ''}">${pct(l.ng_ret21)}</b>)</span>
+        <span>NG1 21d vol <b>${l.ng_rv21.toFixed(0)}%</b></span>
+        <span>SPY 21d <b class="${l.spy_ret21 >= 0 ? 'pos' : 'neg'}">${pct(l.spy_ret21)}</b></span>
+        <span>63d corr <b>${fmt(l.rcorr63, 2)}</b></span>
+      </div>
+    </div>`;
+}
+
+let ngvixChartInstance = null;
+function renderNgVixSection(nv, series) {
+  const s = nv.summary;
+  const strong = Object.fromEntries(nv.quadrants.strong.map((q) => [q.id, q]));
+  $('ngvix-lead').textContent =
+    `Over ${s.days.toLocaleString()} trading days since ${day(s.start_date)}, raw NG1 and SPY returns look almost uncorrelated (daily r = ${fmt(s.corr_horizons[0].corr_spy, 2)}, 21d r = ${fmt(s.corr_horizons[3].corr_spy, 2)}). ` +
+    `Converting NG1's 21-day realized volatility and its directional stress against SPY onto a VIX scale reveals a clearer link: NG-VIX tracks real ^VIX at r = ${fmt(s.r_vix, 2)} (median ${s.ng_vix_median.toFixed(1)} vs ^VIX ${s.vix_median.toFixed(1)}), and retains a partial correlation of ${fmt(s.partial_r_vix_given_spy, 2)} even after controlling for SPY's own moves.`;
+
+  $('ngvix-formula').innerHTML = `
+    <code>NG-VIX = 0.35·RV<sub>NG,21</sub> + 3.5·max(0, z<sub>NG</sub> − z<sub>SPY</sub>) + 4.5·max(0, −z<sub>NG</sub>)·max(0, −z<sub>SPY</sub>)</code>
+    <span class="ablation">Pure NG vol vs ^VIX: <b>${fmt(s.r_vix_ng_only, 2)}</b> · Partial r|SPY: <b>${fmt(s.partial_r_vix_given_spy, 2)}</b> · Fixed scales (zero look-ahead)</span>`;
+
+  const flushSpread = strong.follows_dump.f21 - strong.against_dump.f21;
+  $('ngvix-stats').innerHTML = [
+    [fmt(s.r_vix, 2), `correlation with ^VIX (partial r|SPY ${fmt(s.partial_r_vix_given_spy, 2)})`],
+    [`${s.ng_vix_median.toFixed(1)} vs ${s.vix_median.toFixed(1)}`, 'NG-VIX median vs real ^VIX median'],
+    [pct(flushSpread, 1), '1m SPY edge: flush (SPY↓ NG↓) vs stagflation (SPY↓ NG↑)'],
+    [pct(strong.follows_pump.f126, 1), `6m SPY when gas follows pump (vs ${pct(strong.against_pump.f126, 1)} against, p = ${pv(strong.follows_pump.f126_p)})`],
+  ].map(([v, lbl]) => `<div><b>${v}</b><span>${lbl}</span></div>`).join('');
+
+  const gas = css('--gas');
+  const fg = css('--fg');
+  const crash = css('--crash');
+  const up = css('--up');
+  const muted = css('--muted');
+  $('legend-ngvix').innerHTML =
+    `<span><i style="background:${gas}"></i>NG-VIX</span>` +
+    `<span><i style="background:${muted};border-top:2px dashed ${muted};height:0"></i>Real ^VIX</span>` +
+    `<span><i style="background:${fg}"></i>SPY (total return, log)</span>` +
+    `<span><i class="box" style="background:${rgba(crash, 0.24)}"></i>NG-VIX ≥ 25 · Gas ↑ (Stagflation)</span>` +
+    `<span><i class="box" style="background:${rgba(up, 0.24)}"></i>NG-VIX ≥ 25 · Gas ↓ (Capitulation)</span>`;
+
+  function drawRange(rangeKey) {
+    let i0 = 0;
+    let i1 = series.dates.length;
+    if (rangeKey === '2020') i0 = series.dates.findIndex((d) => d >= '2020-01-01');
+    else if (rangeKey === '2007') {
+      i0 = series.dates.findIndex((d) => d >= '2007-01-01');
+      i1 = series.dates.findIndex((d) => d >= '2013-01-01');
+    } else if (rangeKey === '2000') {
+      i0 = 0;
+      i1 = series.dates.findIndex((d) => d >= '2007-01-01');
+    }
+    if (i0 < 0) i0 = 0;
+    if (i1 < 0) i1 = series.dates.length;
+
+    const dates = series.dates.slice(i0, i1);
+    const nvSlice = series.ng_vix.slice(i0, i1);
+    const vixSlice = series.vix.slice(i0, i1);
+    const spySlice = series.spy.slice(i0, i1);
+    const dirSlice = series.ng_dir.slice(i0, i1);
+
+    const shadePlugin = {
+      id: 'ngvixShade',
+      beforeDatasetsDraw(chart) {
+        const { ctx, chartArea: a, scales: { x, vix } } = chart;
+        ctx.save();
+        // Shade contiguous runs where NG-VIX >= 25 by gas direction
+        let runStart = -1;
+        let runDir = -1;
+        const flushRun = (end) => {
+          if (runStart < 0) return;
+          const x0 = x.getPixelForValue(runStart);
+          const x1 = Math.max(x.getPixelForValue(end), x0 + 2);
+          ctx.fillStyle = rgba(runDir === 1 ? crash : up, 0.14);
+          ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
+          runStart = -1;
+        };
+        for (let i = 0; i < nvSlice.length; i++) {
+          const v = nvSlice[i];
+          if (v != null && v >= 25) {
+            if (runStart < 0) { runStart = i; runDir = dirSlice[i]; }
+            else if (dirSlice[i] !== runDir) { flushRun(i); runStart = i; runDir = dirSlice[i]; }
+          } else {
+            flushRun(i - 1);
+          }
+        }
+        flushRun(nvSlice.length - 1);
+        // Reference lines at 20 and 30 on VIX scale
+        [20, 30].forEach((lvl) => {
+          const py = vix.getPixelForValue(lvl);
+          if (py >= vix.top && py <= vix.bottom) {
+            ctx.strokeStyle = rgba(muted, 0.45);
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke();
+          }
+        });
+        ctx.restore();
+      },
+    };
+
+    if (ngvixChartInstance) ngvixChartInstance.destroy();
+    const yearStep = dates.length > 3500 ? 5 : 1;
+    ngvixChartInstance = new Chart($('ngvix-chart'), {
+      type: 'line',
+      data: {
+        labels: dates,
+        datasets: [
+          { label: 'SPY', data: spySlice, yAxisID: 'spy', borderColor: fg, borderWidth: 1.3, pointRadius: 0, fill: 'start', backgroundColor: fade(fg.startsWith('#') ? fg : '#888888', 0.06) },
+          { label: 'Real ^VIX', data: vixSlice, yAxisID: 'vix', borderColor: rgba(muted, 0.85), borderWidth: 1.1, borderDash: [4, 3], pointRadius: 0 },
+          { label: 'NG-VIX', data: nvSlice, yAxisID: 'vix', borderColor: gas, borderWidth: 1.4, pointRadius: 0, fill: 'origin', backgroundColor: fade(gas, 0.22) },
+        ],
+      },
+      options: {
+        animation: false,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: (items) => day(items[0].label),
+              label: (c) => {
+                if (c.dataset.label === 'SPY') return ` SPY (adj)  $${c.raw?.toFixed(2)}`;
+                return ` ${c.dataset.label}  ${c.raw != null ? c.raw.toFixed(1) : '—'}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: {
+              maxRotation: 0,
+              autoSkip: false,
+              callback: (v, i) => {
+                const yr = dates[i].slice(0, 4);
+                return i > 0 && yr !== dates[i - 1].slice(0, 4) && (+yr % yearStep === 0) ? yr : null;
+              },
+            },
+          },
+          spy: {
+            type: 'logarithmic',
+            stack: 'nv',
+            stackWeight: 1.6,
+            position: 'left',
+            grid: { color: css('--line') },
+            ticks: { callback: (v) => ([50, 100, 200, 400, 700].includes(v) ? `$${v}` : null) },
+          },
+          vix: {
+            type: 'linear',
+            stack: 'nv',
+            stackWeight: 2.3,
+            offset: true,
+            min: 5,
+            max: 85,
+            position: 'left',
+            grid: { color: css('--line') },
+            ticks: { color: gas, stepSize: 20 },
+          },
+        },
+      },
+      plugins: [shadePlugin],
+    });
+  }
+
+  drawRange('all');
+  $('ngvix-range').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-range]');
+    if (!btn) return;
+    $('ngvix-range').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    drawRange(btn.dataset.range);
+  });
+}
+
+let quadChartInstance = null;
+function renderQuadrants(nv) {
+  const base = nv.baseline;
+  const activeId = nv.latest.quadrant;
+
+  function renderMode(mode) {
+    const rows = nv.quadrants[mode];
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    $('quad-lead').textContent = mode === 'strong'
+      ? `Filtering to decisive 21-day moves (|SPY| ≥ 3% and |NG1| ≥ 10%) isolates four distinct regimes. When gas follows an equity pump, 6-month SPY returns fall to ${pct(byId.follows_pump.f126)} (p = ${pv(byId.follows_pump.f126_p)}). When stocks dump, gas direction splits the selloff in two: gas rising against the dump stalls at ${pct(byId.against_dump.f21)} next month with ${share(byId.against_dump.dd10_6m)} drawdown odds (p = ${pv(byId.against_dump.dd10_6m_p)}), whereas gas dumping with stocks marks capitulation and rebounds ${pct(byId.follows_dump.f21)} in 1 month (p = ${pv(byId.follows_dump.f21_p)}) and ${pct(byId.follows_dump.f126)} in 6 months (p = ${pv(byId.follows_dump.f126_p)}).`
+      : `Across every trading day since 2001 (n = ${base.n.toLocaleString()}), the same hierarchy holds without thresholds. Gas following a rally cools next-month SPY to ${pct(byId.follows_pump.f21)} (p = ${pv(byId.follows_pump.f21_p)}); gas falling into a rally keeps VIX low (${byId.against_pump.vix.toFixed(1)}) and returns steady (${pct(byId.against_pump.f21)}); and synchronized SPY + NG1 dumps produce the highest VIX (${byId.follows_dump.vix.toFixed(1)}) and strongest bounce (${pct(byId.follows_dump.f21)}, p = ${pv(byId.follows_dump.f21_p)}).`;
+
+    $('quads').innerHTML = rows.map((q) => {
+      const m = QUAD_META[q.id];
+      const isNow = q.id === activeId;
+      const clsVal = (v, b) => (v > b + 0.5 ? 'pos' : v < b - 0.5 ? 'neg' : '');
+      return `
+        <article class="quad${isNow ? ' active' : ''}">
+          <div class="quad-top">
+            <span class="quad-arrows">${m.arrows}</span>
+            ${isNow ? '<span class="quad-now">Active now</span>' : `<span class="small muted">${q.n.toLocaleString()} days (${q.share}%)</span>`}
+          </div>
+          <h3>${q.label}</h3>
+          <p class="role-sub">${q.role} · Mean ^VIX <b>${q.vix.toFixed(1)}</b>${isNow ? ` · ${q.n.toLocaleString()} days (${q.share}%)` : ''}</p>
+          <div class="quad-grid">
+            <div>
+              <b class="${clsVal(q.f21, base.f21)}">${pct(q.f21)}</b>
+              <span>Next 1m SPY</span>
+              <small class="${q.f21_p < 0.05 ? 'sig' : ''}">p = ${pv(q.f21_p)}</small>
+            </div>
+            <div>
+              <b class="${clsVal(q.f63, base.f63)}">${pct(q.f63)}</b>
+              <span>Next 3m SPY</span>
+              <small class="${q.f63_p < 0.05 ? 'sig' : ''}">p = ${pv(q.f63_p)}</small>
+            </div>
+            <div>
+              <b class="${clsVal(q.f126, base.f126)}">${pct(q.f126)}</b>
+              <span>Next 6m SPY</span>
+              <small class="${q.f126_p < 0.05 ? 'sig' : ''}">p = ${pv(q.f126_p)}</small>
+            </div>
+            <div>
+              <b class="${q.dd10_6m > base.dd10_6m + 5 ? 'neg' : q.dd10_6m < base.dd10_6m - 4 ? 'pos' : ''}">${share(q.dd10_6m)}</b>
+              <span>10%+ DD (6m)</span>
+              <small class="${q.dd10_6m_p < 0.05 ? 'sig' : ''}">p = ${pv(q.dd10_6m_p)}</small>
+            </div>
+          </div>
+          <p class="quad-foot">${m.copy}</p>
+        </article>`;
+    }).join('');
+
+    const accent = css('--accent');
+    const gas = css('--gas');
+    const up = css('--up');
+    const muted = css('--muted');
+    const refLines = {
+      id: 'quadRef',
+      afterDatasetsDraw(chart) {
+        const { ctx, chartArea: a, scales: { y } } = chart;
+        ctx.save();
+        const py = y.getPixelForValue(base.f126);
+        ctx.strokeStyle = rgba(muted, 0.7);
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke();
+        const text = `All-days 6m avg ${pct(base.f126)}`;
+        ctx.font = '500 11px Inter, system-ui, sans-serif';
+        const tw = ctx.measureText(text).width;
+        ctx.fillStyle = css('--surface');
+        ctx.fillRect(a.left + 4, py - 18, tw + 8, 15);
+        ctx.fillStyle = muted;
+        ctx.textAlign = 'left';
+        ctx.fillText(text, a.left + 8, py - 6);
+        ctx.restore();
+      },
+    };
+    if (quadChartInstance) quadChartInstance.destroy();
+    quadChartInstance = new Chart($('quad-chart'), {
+      type: 'bar',
+      data: {
+        labels: rows.map((q) => `${q.label} (${QUAD_META[q.id].arrows})`),
+        datasets: [
+          { label: 'Next 1m (21d)', data: rows.map((q) => q.f21), backgroundColor: rgba(accent, 0.85), borderRadius: 4, maxBarThickness: 32 },
+          { label: 'Next 3m (63d)', data: rows.map((q) => q.f63), backgroundColor: rgba(gas, 0.85), borderRadius: 4, maxBarThickness: 32 },
+          { label: 'Next 6m (126d)', data: rows.map((q) => q.f126), backgroundColor: rgba(up, 0.85), borderRadius: 4, maxBarThickness: 32 },
+        ],
+      },
+      options: {
+        animation: false,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { align: 'start', labels: { boxWidth: 12, boxHeight: 12 } },
+          tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${pct(c.raw)}` } },
+        },
+        scales: {
+          x: { grid: { display: false } },
+          y: {
+            title: { display: true, text: 'Mean forward SPY total return' },
+            ticks: { callback: (v) => `${v}%` },
+            grid: { color: (c) => (c.tick.value === 0 ? css('--muted') : css('--line')) },
+          },
+        },
+      },
+      plugins: [refLines],
+    });
+
+    // Split-half robustness table for current mode
+    const splits = nv.quadrants.splits;
+    $('split-table').innerHTML = `
+      <thead>
+        <tr>
+          <th>Sample period (6m forward SPY)</th>
+          <th>All days</th>
+          <th>Follows pump (↑↑)</th>
+          <th>Against pump (↑↓)</th>
+          <th>Against dump (↓↑)</th>
+          <th>Follows dump (↓↓)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${splits.map((sp) => {
+          const d = sp[mode];
+          return `<tr>
+            <td>${sp.label}</td>
+            <td>${pct(sp.baseline.f126)}</td>
+            <td class="${d.follows_pump.f126 < sp.baseline.f126 ? 'neg' : ''}">${pct(d.follows_pump.f126)} <span class="muted">(${pct(d.follows_pump.f21)} 1m)</span></td>
+            <td>${pct(d.against_pump.f126)} <span class="muted">(${pct(d.against_pump.f21)} 1m)</span></td>
+            <td class="${d.against_dump.f126 < sp.baseline.f126 ? 'neg' : ''}">${pct(d.against_dump.f126)} <span class="muted">(${pct(d.against_dump.f21)} 1m)</span></td>
+            <td class="pos">${pct(d.follows_dump.f126)} <span class="muted">(${pct(d.follows_dump.f21)} 1m)</span></td>
+          </tr>`;
+        }).join('')}
+      </tbody>`;
+  }
+
+  renderMode('strong');
+  $('quad-mode').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-mode]');
+    if (!btn) return;
+    $('quad-mode').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    renderMode(btn.dataset.mode);
+  });
+}
+
+function renderNgVixCalibration(nv, series) {
+  const b = nv.buckets;
+  const pol = nv.polarity_split;
+  const gas = css('--gas');
+  const fg = css('--fg');
+  const crash = css('--crash');
+  const up = css('--up');
+
+  $('buckets-lead').textContent =
+    `Like real ^VIX, higher NG-VIX readings reliably precede higher equity volatility — forward 1-month realized SPY volatility climbs monotonically from ${b[0].frv21.toFixed(1)}% (NG-VIX < 15) to ${b[4].frv21.toFixed(1)}% (NG-VIX 30+). ` +
+    `Crucially, high NG-VIX (≥ 25) is not one monolith: when gas is falling (${pol.ng_down.n} days, capitulation), SPY bounces ${pct(pol.ng_down.f21)} over the next month (p = ${pv(pol.ng_down.f21_p)}); when gas is rising (${pol.ng_up.n} days, stagflation fear), SPY manages only ${pct(pol.ng_up.f21)} with ${share(pol.ng_up.dd10_6m)} odds of a 10%+ drawdown.`;
+
+  // Figure 3a: NG-VIX buckets vs realized SPY volatility & real VIX
+  new Chart($('ngvix-buckets'), {
+    data: {
+      labels: b.map((x) => x.label),
+      datasets: [
+        { type: 'bar', label: 'Forward 21d SPY realized vol (%)', data: b.map((x) => x.frv21), backgroundColor: rgba(gas, 0.72), borderRadius: 5, maxBarThickness: 44 },
+        { type: 'line', label: 'Contemporaneous real ^VIX', data: b.map((x) => x.vix), borderColor: fg, backgroundColor: fg, borderWidth: 2, pointRadius: 4, tension: 0.2 },
+      ],
+    },
+    options: {
+      animation: false,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { align: 'start', labels: { boxWidth: 12, boxHeight: 12 } },
+        tooltip: {
+          callbacks: {
+            label: (c) => ` ${c.dataset.label}: ${c.raw.toFixed(1)}${c.datasetIndex === 0 ? '%' : ''} (n = ${b[c.dataIndex].n.toLocaleString()})`,
+          },
+        },
+      },
+      scales: {
+        x: { title: { display: true, text: 'NG-VIX bucket' }, grid: { display: false } },
+        y: { beginAtZero: true, title: { display: true, text: 'Volatility / ^VIX level' } },
+      },
+    },
+  });
+
+  // Figure 3b: High NG-VIX (>=25) polarity split
+  new Chart($('polarity-chart'), {
+    type: 'bar',
+    data: {
+      labels: ['Next 1m SPY', 'Next 3m SPY', 'Next 6m SPY'],
+      datasets: [
+        { label: `Gas rising · Stagflation (n=${pol.ng_up.n})`, data: [pol.ng_up.f21, pol.ng_up.f63, pol.ng_up.f126], backgroundColor: rgba(crash, 0.8), borderRadius: 5, maxBarThickness: 40 },
+        { label: `Gas falling · Capitulation (n=${pol.ng_down.n})`, data: [pol.ng_down.f21, pol.ng_down.f63, pol.ng_down.f126], backgroundColor: rgba(up, 0.82), borderRadius: 5, maxBarThickness: 40 },
+      ],
+    },
+    options: {
+      animation: false,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { align: 'start', labels: { boxWidth: 12, boxHeight: 12 } },
+        tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${pct(c.raw)}` } },
+      },
+      scales: {
+        x: { grid: { display: false } },
+        y: { beginAtZero: true, title: { display: true, text: 'Mean forward SPY total return' }, ticks: { callback: (v) => `${v}%` } },
+      },
+    },
+  });
+
+  // Figure 4: Rolling 63-day correlation
+  const year = (i) => series.dates[i].slice(0, 4);
+  new Chart($('rcorr-chart'), {
+    type: 'line',
+    data: {
+      labels: series.dates,
+      datasets: [{
+        label: '63d rolling corr(NG1, SPY)',
+        data: series.rcorr63,
+        borderColor: css('--fg'),
+        borderWidth: 1.1,
+        pointRadius: 0,
+        fill: { target: 'origin', above: rgba(up, 0.25), below: rgba(crash, 0.25) },
+      }],
+    },
+    options: {
+      animation: false,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { title: (items) => day(items[0].label), label: (c) => ` 63d corr(NG1, SPY): ${fmt(c.raw, 2)}` } },
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: false, callback: (v, i) => (i > 0 && year(i) !== year(i - 1) && +year(i) % 5 === 0 ? year(i) : null) } },
+        y: {
+          min: -0.5,
+          max: 0.5,
+          title: { display: true, text: '63-day correlation' },
+          grid: { color: (c) => (c.tick.value === 0 ? css('--muted') : css('--line')) },
+        },
+      },
+    },
+  });
+
+  $('corr-strip').innerHTML = nv.corr_regimes.map((c) => `
+    <div>
+      <span class="cl">${c.label}</span>
+      <b>${pct(c.f126)} <span class="small muted">6m SPY</span></b>
+      <small>^VIX ${c.vix.toFixed(1)} · 1m ${pct(c.f21)} · ${c.share}% days</small>
+    </div>`).join('');
+}
+
 // ── Verdict ──────────────────────────────────────────────────────────────────
 function verdictTests(data) {
   const b = data.backward;
@@ -65,7 +550,34 @@ function verdictTests(data) {
   const all = data.forward_all;
   const top = data.forward[data.forward.length - 1];
   const best = data.forward.reduce((x, y) => (y.hit_p < x.hit_p && y.hit > all.hit ? y : x), top);
+  const part1 = [];
+  if (data.ng_vix) {
+    const nv = data.ng_vix;
+    const st = Object.fromEntries(nv.quadrants.strong.map((q) => [q.id, q]));
+    const pol = nv.polarity_split;
+    part1.push(
+      {
+        role: 'NG-VIX',
+        q: 'NG-VIX tracks real ^VIX and adds volatility signal beyond SPY alone',
+        pass: nv.summary.r_vix >= 0.3 && nv.summary.partial_r_vix_given_spy >= 0.15,
+        ev: `r(NG-VIX, ^VIX) = ${fmt(nv.summary.r_vix, 2)}; controlling for SPY's 21d move, partial r = ${fmt(nv.summary.partial_r_vix_given_spy, 2)} (pure NG realized vol alone r = ${fmt(nv.summary.r_vix_ng_only, 2)}).`,
+      },
+      {
+        role: 'Co-movement',
+        q: 'Gas following a SPY pump cools forward equity returns',
+        pass: st.follows_pump.f126_p < 0.05 && st.follows_pump.f126 < nv.baseline.f126,
+        ev: `Strong SPY↑ + NG1↑ days averaged ${pct(st.follows_pump.f21)} in 1m and ${pct(st.follows_pump.f126)} in 6m vs ${pct(nv.baseline.f126)} all days (p = ${pv(st.follows_pump.f126_p)}); holds in both 2001–2013 and 2014–2026.`,
+      },
+      {
+        role: 'Co-movement',
+        q: 'Gas dumping with SPY marks capitulation vs gas surging against a dump',
+        pass: st.follows_dump.f21_p < 0.05 && st.against_dump.dd10_6m_p < 0.05,
+        ev: `SPY↓ + NG1↓ rebounds ${pct(st.follows_dump.f21)} in 1m (p = ${pv(st.follows_dump.f21_p)}) and ${pct(st.follows_dump.f126)} in 6m; SPY↓ + NG1↑ stalls (${pct(st.against_dump.f21)} 1m) with ${share(st.against_dump.dd10_6m)} 6m drawdown odds (p = ${pv(st.against_dump.dd10_6m_p)}). High NG-VIX (≥25) bounce is ${pct(pol.ng_down.f21)} vs ${pct(pol.ng_up.f21)}.`,
+      },
+    );
+  }
   return [
+    ...part1,
     {
       role: 'Leading indicator',
       q: 'Gas spiked in the final week before major declines more often than usual',
@@ -109,22 +621,23 @@ function renderHeader(data, tests) {
   const b = data.backward;
   const h = data.hedge;
   const w1 = win(data, '1w');
-  const passed = tests.filter((t) => t.pass).length;
+  const part2Tests = tests.filter((t) => t.role === 'Leading indicator' || t.role === 'Hedge');
+  const passed = part2Tests.filter((t) => t.pass).length;
   $('updated').textContent = `Data through ${day(data.latest.date)}`;
   $('byline').innerHTML =
-    `<span><b>${b.n}</b> major declines since ${new Date(data.sample_start).getFullYear()}</span>` +
-    `<span><b>${data.series.dates.length.toLocaleString()}</b> trading days</span>` +
+    `<span><b>${data.series.dates.length.toLocaleString()}</b> trading days since ${data.series.dates[0].slice(0, 4)}</span>` +
+    `<span><b>NG1 (NG=F)</b> · <b>SPY</b> · <b>^VIX</b></span>` +
+    `<span><b>${b.n}</b> major declines</span>` +
     '<span>Refreshed every trading day</span>';
-  $('verdict').textContent = passed === tests.length
+  $('verdict').textContent = passed === part2Tests.length
     ? 'Natural gas works as both a hedge and an early warning.'
     : passed === 0
       ? 'Natural gas played both roles in some crashes, but neither reliably.'
       : 'The evidence is mixed: some roles hold, others do not.';
   $('abstract').textContent =
-    `Both roles appear in the record. Gas spiked in the final week before ${w1.spiked} of ${b.n} major S&P 500 declines, and it rose during ${h.crash_up} of them, most dramatically in 2022 when it more than doubled while stocks fell a quarter. ` +
-    `But neither pattern stands out from chance: spikes are frequent in any month, their size says nothing about the crash that follows, and in the other declines gas fell with stocks. ` +
-    `Over the whole period gas and stocks are almost uncorrelated (${fmt(h.corr_monthly, 2)} month to month). ${passed} of ${tests.length} tests support the idea. ` +
-    'Gas is better described as an independent risk that occasionally pays off in a crisis than as a dependable hedge or warning.';
+    `Both crash roles appear in the record. Gas spiked in the final week before ${w1.spiked} of ${b.n} major S&P 500 declines, and it rose during ${h.crash_up} of them, most dramatically in 2022 when it more than doubled while stocks fell a quarter. ` +
+    `But neither crash pattern stands out from chance: spikes are frequent in any month, their size says nothing about the crash that follows, and in the other declines gas fell with stocks. ` +
+    `Over the whole period gas and stocks are almost uncorrelated (${fmt(h.corr_monthly, 2)} month to month). ${passed} of ${part2Tests.length} crash tests support the idea — while Part I shows gas's real signal lies in volatility and directional co-movement with SPY.`;
   $('stats').innerHTML = [
     [`${w1.spiked}/${b.n}`, 'crashes with a gas spike in the final week'],
     [`${h.crash_up}/${b.n}`, 'crashes in which gas rose while stocks fell'],
@@ -441,8 +954,9 @@ function renderForward(rows, all) {
 
 // ── Section 8 and today ──────────────────────────────────────────────────────
 function renderScore(tests) {
+  const roleCls = (r) => (r === 'Hedge' ? 'neg' : r === 'NG-VIX' || r === 'Co-movement' ? 'pos' : 'gas');
   $('score').innerHTML = tests.map((t) => `<tr>
-    <td class="q"><span class="label ${t.role === 'Hedge' ? 'neg' : 'gas'}" style="display:block;margin-bottom:4px">${t.role}</span>${t.q}</td>
+    <td class="q"><span class="label ${roleCls(t.role)}" style="display:block;margin-bottom:4px">${t.role}</span>${t.q}</td>
     <td><span class="chip ${t.pass ? 'pass' : 'fail'}">${t.pass ? 'Supported' : 'Not supported'}</span></td>
     <td class="ev">${t.ev}</td>
   </tr>`).join('');

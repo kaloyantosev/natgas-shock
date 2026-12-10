@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Natural Gas Shock Monitor</title>
-  <meta name="description" content="Research: can natural gas act as both a hedge and an early warning for the S&amp;P 500's major crashes? Every 15%+ decline since 2001, tested against a baseline.">
+  <meta name="description" content="Research: NG-VIX fear index built from natural gas (NG1) and SPY co-movement since 2000, plus a 25-year test of gas as a hedge and early warning for major crashes.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -22,29 +22,112 @@
   <main class="wrap">
     <div class="title-block">
       <p class="kicker">Working paper · Commodities &amp; equity risk</p>
-      <h1>Natural gas: a <em>hedge</em> and an <em>early warning</em> for stocks?</h1>
-      <p class="dek">The idea has two parts. As a <b>leading indicator</b>, natural gas spikes in the days and weeks before the S&amp;P 500 breaks. As a <b>hedge</b>, it moves against the trend: when stocks fall, gas goes up. This paper tests both on every major decline since 2001.</p>
+      <h1>Natural gas as a <em>fear gauge</em>: NG-VIX, SPY regimes &amp; crashes</h1>
+      <p class="dek">Does front-month natural gas (<b>NG1</b>) behave like a VIX for equity fear, and does its direction relative to <b>SPY</b> change what happens next? <b>Part I</b> converts NG1 volatility and NG1–SPY co-movement into a VIX-scale fear gauge (<b>NG-VIX</b>) and tests all four pump/dump regimes back to 2000. <b>Part II</b> tests gas as a leading indicator and hedge across every 15%+ crash.</p>
       <div class="byline" id="byline"></div>
+    </div>
+
+    <div class="ngvix-hero" id="ngvix-hero"></div>
+
+    <section class="part-block">
+      <p class="sec-num">1 · NG-VIX fear gauge</p>
+      <h2>Converting NG1 and SPY moves into a VIX-scale indicator</h2>
+      <div class="prose"><p class="muted" id="ngvix-lead"></p></div>
+
+      <div class="formula-bar" id="ngvix-formula"></div>
+
+      <figure class="fig">
+        <div class="fig-head">
+          <div class="legend" id="legend-ngvix"></div>
+          <div class="seg" id="ngvix-range" role="tablist" aria-label="NG-VIX chart timeframe">
+            <button type="button" class="active" data-range="all">All (2000–Now)</button>
+            <button type="button" data-range="2020">2020–Now</button>
+            <button type="button" data-range="2007">2007–2012</button>
+            <button type="button" data-range="2000">2000–2006</button>
+          </div>
+        </div>
+        <div class="fig-box tall"><canvas id="ngvix-chart" aria-label="NG-VIX overlaid on real VIX with SPY below since 2000"></canvas></div>
+        <figcaption id="ngvix-caption"><b>Figure 1.</b> Top: <b>NG-VIX</b> (amber) overlaid on CBOE <b>^VIX</b> (dashed) on the same scale, with reference lines at 20 and 30. Shaded bands mark days with NG-VIX ≥ 25: crimson when gas is rising (stagflation fear), emerald when gas is falling (capitulation flush). Bottom: <b>SPY</b> total-return index (log scale).</figcaption>
+      </figure>
+
+      <div class="stats four" id="ngvix-stats" style="margin-top:12px"></div>
+    </section>
+
+    <section>
+      <div class="sec-head">
+        <div>
+          <p class="sec-num">2 · Co-movement regimes</p>
+          <h2>Following vs going against SPY's pump and dump</h2>
+        </div>
+        <div class="seg" id="quad-mode" role="tablist" aria-label="Quadrant threshold mode">
+          <button type="button" class="active" data-mode="strong">Strong moves (|SPY| ≥ 3%, |NG1| ≥ 10%)</button>
+          <button type="button" data-mode="all">All 21-day moves</button>
+        </div>
+      </div>
+      <div class="prose"><p class="muted" id="quad-lead"></p></div>
+
+      <div class="quads" id="quads"></div>
+
+      <figure class="fig">
+        <div class="fig-box short"><canvas id="quad-chart" aria-label="Forward SPY returns across the four NG1 vs SPY co-movement regimes"></canvas></div>
+        <figcaption id="quad-caption"><b>Figure 2.</b> Mean forward SPY total return over the next 1, 3, and 6 months following each 21-day NG1 × SPY regime. Dashed lines show the all-day baselines.</figcaption>
+      </figure>
+
+      <details class="split-box" open>
+        <summary>Out-of-sample &amp; crisis-exclusion check (2001–2013 vs 2014–2026 vs excl. 2008 &amp; 2022)</summary>
+        <div class="table-wrap"><table class="mini" id="split-table"></table></div>
+      </details>
+    </section>
+
+    <section>
+      <p class="sec-num">3 · Fear calibration &amp; correlation</p>
+      <h2>Does NG-VIX behave like real VIX — and why direction splits fear in two</h2>
+      <div class="prose"><p class="muted" id="buckets-lead"></p></div>
+
+      <div class="two-col">
+        <figure class="fig">
+          <p class="label">NG-VIX fear buckets vs realized SPY volatility &amp; ^VIX</p>
+          <div class="fig-box short"><canvas id="ngvix-buckets" aria-label="Real VIX and forward realized SPY volatility across NG-VIX buckets"></canvas></div>
+          <figcaption><b>Figure 3a.</b> Higher NG-VIX readings reliably coincide with higher real ^VIX (line) and higher realized SPY volatility over the next month (bars).</figcaption>
+        </figure>
+        <figure class="fig">
+          <p class="label">High NG-VIX (≥ 25): gas rising vs gas falling</p>
+          <div class="fig-box short"><canvas id="polarity-chart" aria-label="Forward SPY returns when NG-VIX is at least 25 split by gas rising vs falling"></canvas></div>
+          <figcaption><b>Figure 3b.</b> Splitting high fear (NG-VIX ≥ 25) by gas direction reveals two opposite regimes: gas-falling flushes bounce hard, while gas-rising fear stalls.</figcaption>
+        </figure>
+      </div>
+
+      <figure class="fig">
+        <p class="label">Rolling 63-day correlation between NG1 and SPY (2000–present)</p>
+        <div class="fig-box short"><canvas id="rcorr-chart" aria-label="Rolling 63-day daily return correlation between NG1 and SPY"></canvas></div>
+        <div class="corr-strip" id="corr-strip"></div>
+        <figcaption><b>Figure 4.</b> Daily NG1–SPY correlation swings between −0.41 and +0.41 rather than holding one sign. Episodes of strong positive coupling (r ≥ +0.20) cluster around macro stress (mean ^VIX 26) and precede strong rebounds.</figcaption>
+      </figure>
+    </section>
+
+    <div class="part-divider">
+      <p class="kicker">Part II · Major equity crashes (15%+ declines since 2001)</p>
+      <h2>Natural gas as an early warning and crisis hedge</h2>
     </div>
 
     <figure class="fig record">
       <p class="label">Twenty-five years of gas and stocks</p>
       <div class="legend" id="legend-timeline"></div>
       <div class="fig-box tall"><canvas id="timeline" aria-label="Natural gas and S&amp;P 500 since 2001 with major declines shaded"></canvas></div>
-      <figcaption><b>Figure 1.</b> Henry Hub front-month natural gas (top) and S&amp;P 500 (bottom), both on log scales. Red: every major decline (15%+), peak to low. Amber: the month before, where a warning spike would appear. Inside the red bands, a rising gas line is the hedge at work.</figcaption>
+      <figcaption><b>Figure 5.</b> Henry Hub front-month natural gas (top) and S&amp;P 500 (bottom), both on log scales. Red: every major decline (15%+), peak to low. Amber: the month before, where a warning spike would appear. Inside the red bands, a rising gas line is the hedge at work.</figcaption>
     </figure>
 
     <div class="abstract">
       <div class="stats" id="stats"></div>
       <div>
-        <p class="label">Abstract</p>
+        <p class="label">Part II summary</p>
         <p class="verdict" id="verdict"></p>
         <p class="muted" id="abstract"></p>
       </div>
     </div>
 
     <section>
-      <p class="sec-num">1 · The two roles</p>
+      <p class="sec-num">4 · The two crash roles</p>
       <h2>What each role would look like</h2>
       <div class="roles">
         <div class="role">
@@ -63,7 +146,7 @@
     </section>
 
     <section>
-      <p class="sec-num">2 · Seven crashes</p>
+      <p class="sec-num">5 · Seven crashes</p>
       <h2>Spike before, hedge during</h2>
       <div class="prose"><p class="muted" id="cases-lead"></p></div>
       <div class="legend" style="margin-top:20px">
@@ -76,52 +159,52 @@
     </section>
 
     <section>
-      <p class="sec-num">3 · Leading indicator</p>
+      <p class="sec-num">6 · Leading indicator</p>
       <h2>How often did gas spike before a crash?</h2>
       <div class="prose"><p class="muted" id="windows-lead"></p></div>
       <figure class="fig">
         <div class="fig-box short"><canvas id="windows" aria-label="Share of crashes preceded by a gas spike, against all days, by window"></canvas></div>
-        <figcaption><b>Figure 2.</b> Share of the seven crash peaks with a gas spike (10%+ in 5 days) in the window before them, against the share of all trading days with a spike in the same window. A leading indicator needs the first bar clearly above the second.</figcaption>
+        <figcaption><b>Figure 6.</b> Share of the seven crash peaks with a gas spike (10%+ in 5 days) in the window before them, against the share of all trading days with a spike in the same window. A leading indicator needs the first bar clearly above the second.</figcaption>
       </figure>
       <figure class="fig">
         <div class="cal" id="calendar"></div>
         <div class="scale"><span>0%</span><span class="bar" id="cal-scale"></span><span>+25%</span><span style="margin-left:14px"><i style="display:inline-block;width:12px;height:12px;border-radius:3px;outline:2px solid var(--crash);outline-offset:-1px;vertical-align:-2px"></i> month before a crash peak, and the peak month</span></div>
-        <figcaption><b>Figure 3.</b> The biggest 5-day gas spike in every month since 2001. If spikes warned of crashes, the outlined months would be the brightest; instead bright months are spread through the whole record.</figcaption>
+        <figcaption><b>Figure 7.</b> The biggest 5-day gas spike in every month since 2001. If spikes warned of crashes, the outlined months would be the brightest; instead bright months are spread through the whole record.</figcaption>
       </figure>
     </section>
 
     <section>
-      <p class="sec-num">4 · Hedge</p>
+      <p class="sec-num">7 · Hedge</p>
       <h2>What gas did while stocks fell</h2>
       <div class="prose"><p class="muted" id="hedge-lead"></p></div>
       <figure class="fig">
         <div class="fig-box"><canvas id="hedge" aria-label="Gas and S&amp;P 500 moves from peak to low in each major decline"></canvas></div>
-        <figcaption><b>Figure 4.</b> Move from the S&amp;P 500 peak to its low in each decline: the S&amp;P 500 (red) and natural gas over the same days (amber). An amber bar pointing up is a decline in which gas worked as a hedge.</figcaption>
+        <figcaption><b>Figure 8.</b> Move from the S&amp;P 500 peak to its low in each decline: the S&amp;P 500 (red) and natural gas over the same days (amber). An amber bar pointing up is a decline in which gas worked as a hedge.</figcaption>
       </figure>
     </section>
 
     <section>
-      <p class="sec-num">5 · Size</p>
+      <p class="sec-num">8 · Size</p>
       <h2>Does a bigger spike mean a bigger crash?</h2>
       <div class="prose"><p class="muted" id="scatter-lead"></p></div>
       <figure class="fig">
         <div class="fig-box"><canvas id="scatter" aria-label="Biggest gas spike before each peak against the depth of the S&amp;P fall"></canvas></div>
-        <figcaption><b>Figure 5.</b> Biggest 5-day gas spike in the month before each peak against the S&amp;P 500 fall that followed. Bubble size: trading days from peak to low.</figcaption>
+        <figcaption><b>Figure 9.</b> Biggest 5-day gas spike in the month before each peak against the S&amp;P 500 fall that followed. Bubble size: trading days from peak to low.</figcaption>
       </figure>
     </section>
 
     <section>
-      <p class="sec-num">6 · Real time</p>
+      <p class="sec-num">9 · Real time</p>
       <h2>Could you have traded the warning?</h2>
       <div class="prose"><p class="muted" id="forward-lead"></p></div>
       <figure class="fig">
         <div class="fig-box short"><canvas id="forward" aria-label="Share of days followed by a 15% S&amp;P fall within 6 months, by size of the past month's biggest gas spike"></canvas></div>
-        <figcaption><b>Figure 6.</b> Share of trading days followed by a 15%+ S&amp;P 500 fall within 6 months, grouped by the biggest 5-day gas spike over the month before. Dashed line: all days. A warning signal would show rising bars on the right.</figcaption>
+        <figcaption><b>Figure 10.</b> Share of trading days followed by a 15%+ S&amp;P 500 fall within 6 months, grouped by the biggest 5-day gas spike over the month before. Dashed line: all days. A warning signal would show rising bars on the right.</figcaption>
       </figure>
     </section>
 
     <section>
-      <p class="sec-num">7 · Verdict</p>
+      <p class="sec-num">10 · Verdict</p>
       <h2>What the evidence supports</h2>
       <table class="score" id="score"></table>
     </section>
@@ -136,27 +219,28 @@
       <details>
         <summary>Definitions</summary>
         <ol>
-          <li><b>Major decline</b> = S&amp;P 500 close at least 15% below a closing high (20%+ = bear market). An episode ends at a new high or after a 25% rally off its low, so the 2010 and 2011 declines, which happened below the 2007 high, count separately. Windows are measured back from the peak, the last close before the decline.</li>
+          <li><b>NG-VIX (Part I)</b> = <code>0.35 · RV<sub>NG,21</sub> + 3.5 · max(0, z<sub>NG</sub> − z<sub>SPY</sub>) + 4.5 · max(0, −z<sub>NG</sub>) · max(0, −z<sub>SPY</sub>)</code>, clipped to [8, 85], where <code>RV<sub>NG,21</sub></code> is 21-day annualized roll-adjusted NG1 volatility (%), <code>z<sub>NG</sub> = clip(r<sub>NG,21</sub> / 15%, −3.5, 3.5)</code>, and <code>z<sub>SPY</sub> = clip(r<sub>SPY,21</sub> / 5%, −3.5, 3.5)</code>. All weights and scales are fixed round constants (zero look-ahead), and every term involves NG1.</li>
+          <li><b>Co-movement regimes (Part I)</b> classify every day by trailing 21-day roll-adjusted NG1 return and total-return SPY (dividend-adjusted) return into four quadrants: Follows the pump (SPY↑, NG↑), Against the pump (SPY↑, NG↓), Against the dump (SPY↓, NG↑), and Follows the dump (SPY↓, NG↓). Strong moves filter to |SPY 21d| ≥ 3% and |NG1 21d| ≥ 10%.</li>
+          <li><b>Major decline (Part II)</b> = S&amp;P 500 close at least 15% below a closing high (20%+ = bear market). An episode ends at a new high or after a 25% rally off its low, so the 2010 and 2011 declines, which happened below the 2007 high, count separately. Windows are measured back from the peak, the last close before the decline.</li>
           <li><b>Spike</b> = a gain of 10% or more in Henry Hub front-month gas (NG=F) over 5 trading days, ending anywhere in the window. About one 5-day period in fourteen qualifies. Prices are roll-adjusted: the day the series switches contract is dropped, because the gap between two contracts is not a price move.</li>
           <li><b>Hedge</b> = gas move over the same days as the S&amp;P 500's fall from peak to low, against random windows of the same lengths; and gas over every 21-day window in which the S&amp;P fell 5% or more.</li>
-          <li><b>Real-time test</b> uses fixed buckets (5/10/15/20%) and a 6-month horizon, so nothing from the future goes into it.</li>
-          <li><b>p-values</b> come from circular shifts of the event dates, which keep clustering and overlapping windows intact; correlations from permutation tests.</li>
+          <li><b>p-values</b> come from exact circular shifts of the event dates, which preserve clustering and overlapping 21-, 63-, and 126-day forward windows; crash-size correlations use permutation tests.</li>
         </ol>
       </details>
       <details>
         <summary>Limitations</summary>
         <ul>
-          <li>Seven declines is a very small sample. Several statistics are tested here, so any single p-value near 0.05 is weak evidence.</li>
-          <li>Peaks are dated with hindsight. Only the real-time test reflects what an investor could have known.</li>
-          <li>One episode dominates the hedge: in 2022 gas more than doubled while stocks fell, driven by the war in Ukraine. Averages that include it look far better than the typical decline.</li>
-          <li>The sample starts in 2001, so the 2000–2002 bear market is not covered. Henry Hub is a US price; European gas (TTF) is not covered.</li>
+          <li>NG-VIX shares directional stress with SPY during drawdowns, so part of its correlation with ^VIX comes from equity downside. Controlling for SPY's own 21-day move and downside, NG-VIX still retains a positive partial correlation with ^VIX (+0.20; pure NG volatility alone is +0.21).</li>
+          <li>Excluding 2008 and 2022 weakens the 6-month drag of the Stagflation (Against the dump) regime, while both the Capitulation Flush rebound (SPY↓ + NG↓) and the Follows-the-pump drag (SPY↑ + NG↑) persist across both halves (2001–2013 and 2014–2026) and outside 2008/2022.</li>
+          <li>Seven major declines in Part II is a very small sample, and peaks are dated with hindsight. Only the NG-VIX readings, co-movement regimes, and real-time bucket test reflect what an investor could have known on the day.</li>
+          <li>Yahoo Finance NG=F history starts August 30, 2000 (the limiting series against SPY from 1993 and ^VIX from 1990). Henry Hub is a US benchmark; European gas (TTF) is not covered.</li>
         </ul>
       </details>
     </section>
   </main>
 
   <footer class="wrap muted small foot">
-    Data: Yahoo Finance daily closes (NG=F, ^GSPC), refreshed on trading days. Research, not investment advice.
+    Data: Yahoo Finance daily closes (NG=F, SPY total return, ^GSPC, ^VIX), refreshed on trading days. Research, not investment advice.
     · <a href="https://github.com/kaloyantosev/natgas-shock">Source and data</a>
   </footer>
 

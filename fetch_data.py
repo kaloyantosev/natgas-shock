@@ -42,14 +42,25 @@ REBOUND = 25.0                # % rally off a correction low that starts a new c
 BUCKETS = [5, 10, 15, 20]     # biggest spike of the past month, % edges
 START = 126                   # trading days of history before the sample starts
 WINDOW = (-63, 21)            # per-crash chart: days before peak, days after trough
+NGVIX_WIN = 21                # lookback window (trading days) for NG-VIX & co-movement
+CORR_WIN = 63                 # rolling correlation window (quarter)
+NG_SCALE = 15.0               # fixed 21-day NG1 normalization scale (%)
+SPY_SCALE = 5.0               # fixed 21-day SPY normalization scale (%)
+W_VOL = 0.35                  # NG1 annualized 21d volatility weight onto VIX scale
+W_DIV = 3.5                   # stagflation divergence weight: max(0, z_NG - z_SPY)
+W_FLUSH = 4.5                 # synchronized capitulation weight: max(0, -z_NG) * max(0, -z_SPY)
+STRONG_SPY = 3.0              # |SPY 21d return| threshold (%) for strong-move quadrants
+STRONG_NG = 10.0              # |NG1 21d return| threshold (%) for strong-move quadrants
+VIX_BUCKETS = [15, 20, 25, 30]
+HIGH_NGVIX = 25.0
 OUT = "natgas_data.json"
 
 
 # ── Fetch ────────────────────────────────────────────────────────────────────
 
-def closes(ticker):
+def closes(ticker, auto_adjust=False):
     import yfinance as yf
-    df = yf.download(ticker, period="max", auto_adjust=False, progress=False)
+    df = yf.download(ticker, period="max", auto_adjust=auto_adjust, progress=False)
     s = df["Close"]
     if isinstance(s, pd.DataFrame):
         s = s.iloc[:, 0]
@@ -81,18 +92,352 @@ def roll_days(index):
 
 def shift_test(x, events, lo, hi):
     """Mean of x on event days minus mean of x on all days in [lo, hi), with a
-    two-sided p-value from every circular shift of the event dates."""
+    two-sided p-value from every circular shift of the event dates (exact via FFT)."""
+    events = np.asarray(events, dtype=int)
     events = events[(events >= lo) & (events < hi)]
-    seg = x[lo:hi]
+    seg = np.asarray(x[lo:hi], dtype=float)
     n = len(seg)
     if len(events) == 0 or n < 2:
         return None, None, 0
-    e = events - lo
-    shifts = np.arange(n)[:, None]
-    null = seg[(e[None, :] + shifts) % n].mean(axis=1)   # shift 0 is the actual sample
-    diff = null[0] - seg.mean()
-    p = float((np.abs(null - seg.mean()) >= abs(diff) - 1e-12).mean())
+    # Drop NaN values from both segment mean and event indicators safely
+    valid = np.isfinite(seg)
+    if not valid.all():
+        seg_clean = np.where(valid, seg, 0.0)
+        ind = np.zeros(n, dtype=float)
+        ind[events - lo] = 1.0
+        # FFT circular cross-correlation: sums[s] = sum_j seg_clean[(j + s) % n] * ind[j]
+        sums = np.fft.irfft(np.fft.rfft(seg_clean) * np.conj(np.fft.rfft(ind)), n=n)
+        cnts = np.fft.irfft(np.fft.rfft(valid.astype(float)) * np.conj(np.fft.rfft(ind)), n=n)
+        ok = cnts > 0.5
+        null = sums[ok] / cnts[ok]
+        mu = float(seg[valid].mean())
+        obs_cnt = cnts[0]
+        if obs_cnt < 0.5:
+            return None, None, 0
+        obs = sums[0] / obs_cnt
+        diff = obs - mu
+        p = float((np.abs(null - mu) >= abs(diff) - 1e-10).mean())
+        return float(diff), p, int(round(obs_cnt))
+    ind = np.zeros(n, dtype=float)
+    ind[events - lo] = 1.0
+    null = np.fft.irfft(np.fft.rfft(seg) * np.conj(np.fft.rfft(ind)), n=n) / len(events)
+    mu = float(seg.mean())
+    diff = null[0] - mu
+    p = float((np.abs(null - mu) >= abs(diff) - 1e-10).mean())
     return float(diff), p, len(events)
+
+
+def compute_ng_vix_section(df, g, dates):
+    """Deep dive on NG1 vs SPY & ^VIX: 4-quadrant co-movement regimes, causal NG-VIX
+    fear gauge, VIX-bucket comparison, polarity split, and rolling correlation regimes."""
+    T = len(df)
+    spy = df["spy"].to_numpy()
+    vix = df["vix"].to_numpy()
+    ng_ret = df["ret"].fillna(0.0).to_numpy()
+    spy_ret = np.log(df["spy"]).diff().fillna(0.0).to_numpy()
+    ds = lambda i: dates[i].strftime("%Y-%m-%d")
+
+    # 21d roll-adjusted NG1 & total-return SPY trailing moves (%)
+    r_ng21 = np.full(T, np.nan)
+    r_ng21[NGVIX_WIN:] = (np.exp(g[NGVIX_WIN:] - g[:-NGVIX_WIN]) - 1) * 100
+    r_spy21 = np.full(T, np.nan)
+    r_spy21[NGVIX_WIN:] = (spy[NGVIX_WIN:] / spy[:-NGVIX_WIN] - 1) * 100
+
+    # Realized 21d annualized volatility (%) and 63d rolling correlation
+    rv_ng21 = (pd.Series(ng_ret).rolling(NGVIX_WIN).std() * np.sqrt(252) * 100).to_numpy()
+    rcorr63 = pd.Series(ng_ret).rolling(CORR_WIN).corr(pd.Series(spy_ret)).to_numpy()
+
+    # Causal fixed-scale NG-VIX (zero look-ahead):
+    #   NG-VIX = 0.35 * NG_RV21 + 3.5 * max(0, z_NG - z_SPY) + 4.5 * max(0, -z_NG) * max(0, -z_SPY)
+    ng_z = np.clip(r_ng21 / NG_SCALE, -3.5, 3.5)
+    spy_z = np.clip(r_spy21 / SPY_SCALE, -3.5, 3.5)
+    comp_vol = W_VOL * rv_ng21
+    comp_div = W_DIV * np.maximum(0.0, ng_z - spy_z)
+    comp_flush = W_FLUSH * np.maximum(0.0, -ng_z) * np.maximum(0.0, -spy_z)
+    ng_vix = np.clip(comp_vol + comp_div + comp_flush, 8.0, 85.0)
+
+    # Forward SPY outcomes
+    def fwd_ret(w):
+        out = np.full(T, np.nan)
+        out[:-w] = (spy[w:] / spy[:-w] - 1) * 100
+        return out
+
+    f5, f21, f63, f126 = fwd_ret(5), fwd_ret(21), fwd_ret(63), fwd_ret(126)
+    frv21 = (pd.Series(spy_ret).rolling(21).std().shift(-21) * np.sqrt(252) * 100).to_numpy()
+    mdd63 = np.minimum((pd.Series(spy).rolling(63).min().shift(-63).to_numpy() / spy - 1) * 100, 0.0)
+    mdd126 = np.minimum((pd.Series(spy).rolling(126).min().shift(-126).to_numpy() / spy - 1) * 100, 0.0)
+    dd10_6m = np.where(np.isfinite(mdd126), (mdd126 <= -10.0) * 100.0, np.nan)
+
+    lo = 252
+    hi21, hi63, hi126 = T - 21, T - 63, T - 126
+    idx_all = np.arange(T)
+
+    # Correlations across horizons
+    corr_horizons = []
+    for w in [1, 5, 10, 21, 63, 126]:
+        rn = pd.Series(ng_ret).rolling(w).sum().to_numpy()
+        rs = pd.Series(spy_ret).rolling(w).sum().to_numpy()
+        dv = pd.Series(vix).diff(w).to_numpy()
+        ok = np.isfinite(rn) & np.isfinite(rs) & np.isfinite(dv) & (idx_all >= lo)
+        rv_w = (pd.Series(ng_ret).rolling(w).std() * np.sqrt(252) * 100).to_numpy() if w >= 5 else np.full(T, np.nan)
+        ok_v = np.isfinite(rv_w) & np.isfinite(vix) & (idx_all >= lo)
+        corr_horizons.append({
+            "w": w,
+            "corr_spy": rnd(np.corrcoef(rn[ok], rs[ok])[0, 1], 3),
+            "corr_dvix": rnd(np.corrcoef(rn[ok], dv[ok])[0, 1], 3),
+            "corr_ngrv_vix": rnd(np.corrcoef(rv_w[ok_v], vix[ok_v])[0, 1], 3) if w >= 5 else None,
+        })
+
+    # Partial correlation of NG-VIX with real VIX controlling for SPY 21d move & downside
+    m_full = np.isfinite(ng_vix) & np.isfinite(vix) & np.isfinite(spy_z) & (idx_all >= lo)
+    X_spy = np.column_stack([np.ones(m_full.sum()), spy_z[m_full], np.maximum(0.0, -spy_z[m_full])])
+    res_vix = vix[m_full] - X_spy @ np.linalg.lstsq(X_spy, vix[m_full], rcond=None)[0]
+    res_nv = ng_vix[m_full] - X_spy @ np.linalg.lstsq(X_spy, ng_vix[m_full], rcond=None)[0]
+    partial_r = float(np.corrcoef(res_nv, res_vix)[0, 1])
+
+    m_frv = m_full & np.isfinite(frv21)
+    r_vix = float(np.corrcoef(ng_vix[m_full], vix[m_full])[0, 1])
+    r_vix_ng_only = float(np.corrcoef(rv_ng21[m_full], vix[m_full])[0, 1])
+    r_fwd_rv21 = float(np.corrcoef(ng_vix[m_frv], frv21[m_frv])[0, 1])
+
+    # Lead/lag correlation: positive lag => NG-VIX[t] vs VIX[t + lag] (NG-VIX leads)
+    lead_lag = []
+    for lag in [-21, -10, -5, 0, 5, 10, 21, 42]:
+        if lag >= 0:
+            a = ng_vix[lo : T - lag if lag > 0 else T]
+            v = vix[lo + lag : T]
+        else:
+            a = ng_vix[lo - lag : T]
+            v = vix[lo : T + lag]
+        ok = np.isfinite(a) & np.isfinite(v)
+        lead_lag.append({"lag": lag, "r": rnd(np.corrcoef(a[ok], v[ok])[0, 1], 3)})
+
+    def stat_block(mask):
+        ev = np.flatnonzero(mask)
+        e21 = ev[(ev >= lo) & (ev < hi21)]
+        e63 = ev[(ev >= lo) & (ev < hi63)]
+        e126 = ev[(ev >= lo) & (ev < hi126)]
+        _, pvix, _ = shift_test(vix, ev, lo, hi21)
+        _, p21, _ = shift_test(f21, ev, lo, hi21)
+        _, p63, _ = shift_test(f63, ev, lo, hi63)
+        _, p126, _ = shift_test(f126, ev, lo, hi126)
+        _, pmdd, _ = shift_test(mdd63, ev, lo, hi63)
+        _, pdd10, _ = shift_test(dd10_6m, ev, lo, hi126)
+        return {
+            "n": int(len(e21)),
+            "share": rnd(len(e21) / (hi21 - lo) * 100, 1),
+            "vix": rnd(np.nanmean(vix[e21]), 1) if len(e21) else None,
+            "vix_p": rnd(pvix, 3),
+            "f5": rnd(np.nanmean(f5[e21]), 2) if len(e21) else None,
+            "f21": rnd(np.nanmean(f21[e21]), 2) if len(e21) else None,
+            "f21_p": rnd(p21, 3),
+            "f63": rnd(np.nanmean(f63[e63]), 2) if len(e63) else None,
+            "f63_p": rnd(p63, 3),
+            "f126": rnd(np.nanmean(f126[e126]), 2) if len(e126) else None,
+            "f126_p": rnd(p126, 3),
+            "mdd63": rnd(np.nanmean(mdd63[e63]), 2) if len(e63) else None,
+            "mdd63_p": rnd(pmdd, 3),
+            "dd10_6m": rnd(np.nanmean(dd10_6m[e126]), 1) if len(e126) else None,
+            "dd10_6m_p": rnd(pdd10, 3),
+            "frv21": rnd(np.nanmean(frv21[e21]), 1) if len(e21) else None,
+        }
+
+    # Baseline across all days in [lo, hi)
+    baseline = {
+        "n": int(hi21 - lo),
+        "vix": rnd(np.nanmean(vix[lo:hi21]), 1),
+        "f5": rnd(np.nanmean(f5[lo:hi21]), 2),
+        "f21": rnd(np.nanmean(f21[lo:hi21]), 2),
+        "f63": rnd(np.nanmean(f63[lo:hi63]), 2),
+        "f126": rnd(np.nanmean(f126[lo:hi126]), 2),
+        "mdd63": rnd(np.nanmean(mdd63[lo:hi63]), 2),
+        "dd10_6m": rnd(np.nanmean(dd10_6m[lo:hi126]), 1),
+        "frv21": rnd(np.nanmean(frv21[lo:hi21]), 1),
+    }
+
+    # 4-Quadrant co-movement regimes (all moves & strong moves)
+    quad_meta = [
+        ("follows_pump", "Follows the pump", "Overheating / margin brake", "up", "up"),
+        ("against_pump", "Against the pump", "Disinflationary tailwind", "up", "down"),
+        ("against_dump", "Against the dump", "Stagflation / toxic fear", "down", "up"),
+        ("follows_dump", "Follows the dump", "Capitulation flush", "down", "down"),
+    ]
+    quad_masks_all = {
+        "follows_pump": (r_spy21 > 0) & (r_ng21 > 0),
+        "against_pump": (r_spy21 > 0) & (r_ng21 <= 0),
+        "against_dump": (r_spy21 <= 0) & (r_ng21 > 0),
+        "follows_dump": (r_spy21 <= 0) & (r_ng21 <= 0),
+    }
+    quad_masks_strong = {
+        "follows_pump": (r_spy21 >= STRONG_SPY) & (r_ng21 >= STRONG_NG),
+        "against_pump": (r_spy21 >= STRONG_SPY) & (r_ng21 <= -STRONG_NG),
+        "against_dump": (r_spy21 <= -STRONG_SPY) & (r_ng21 >= STRONG_NG),
+        "follows_dump": (r_spy21 <= -STRONG_SPY) & (r_ng21 <= -STRONG_NG),
+    }
+    quads_all = []
+    quads_strong = []
+    for qid, label, role, sd, nd in quad_meta:
+        meta = {"id": qid, "label": label, "role": role, "spy_dir": sd, "ng_dir": nd}
+        quads_all.append({**meta, **stat_block(quad_masks_all[qid])})
+        quads_strong.append({**meta, **stat_block(quad_masks_strong[qid])})
+
+    # Split-half & exclusion robustness check
+    years = dates.year.to_numpy()
+    splits = []
+    for sp_label, smask in [
+        ("2001–2013", (years >= 2001) & (years <= 2013)),
+        ("2014–2026", (years >= 2014) & (years <= 2026)),
+        ("Excl. 2008 & 2022", (years >= 2001) & (years != 2008) & (years != 2022)),
+    ]:
+        base_m21 = smask & (idx_all >= lo) & (idx_all < hi21)
+        base_m63 = smask & (idx_all >= lo) & (idx_all < hi63)
+        base_m126 = smask & (idx_all >= lo) & (idx_all < hi126)
+        row_all, row_strong = {}, {}
+        for qid, _, _, _, _ in quad_meta:
+            for dest, qm in ((row_all, quad_masks_all[qid]), (row_strong, quad_masks_strong[qid])):
+                m21, m63, m126 = base_m21 & qm, base_m63 & qm, base_m126 & qm
+                dest[qid] = {
+                    "n": int(m21.sum()),
+                    "f21": rnd(np.nanmean(f21[m21]), 2) if m21.sum() else None,
+                    "f63": rnd(np.nanmean(f63[m63]), 2) if m63.sum() else None,
+                    "f126": rnd(np.nanmean(f126[m126]), 2) if m126.sum() else None,
+                }
+        splits.append({
+            "label": sp_label,
+            "baseline": {
+                "n": int(base_m21.sum()),
+                "f21": rnd(np.nanmean(f21[base_m21]), 2),
+                "f63": rnd(np.nanmean(f63[base_m63]), 2),
+                "f126": rnd(np.nanmean(f126[base_m126]), 2),
+            },
+            "all": row_all,
+            "strong": row_strong,
+        })
+
+    # NG-VIX & Real VIX bucketed outcomes
+    edges = [None] + VIX_BUCKETS + [None]
+    b_labels = ["<15", "15–20", "20–25", "25–30", "30+"]
+
+    def make_buckets(arr):
+        b = np.digitize(arr, VIX_BUCKETS)
+        out_b = []
+        for i, bl in enumerate(b_labels):
+            m = np.isfinite(arr) & (b == i)
+            out_b.append({"lo": edges[i], "hi": edges[i + 1], "label": bl, **stat_block(m)})
+        return out_b
+
+    buckets = make_buckets(ng_vix)
+    vix_buckets = make_buckets(vix)
+
+    # Polarity split when NG-VIX >= 25
+    hi_mask = np.isfinite(ng_vix) & (ng_vix >= HIGH_NGVIX)
+    polarity_split = {
+        "threshold": HIGH_NGVIX,
+        "ng_up": {"label": "NG-VIX ≥ 25 · Gas rising (Stagflation)", **stat_block(hi_mask & (r_ng21 > 0))},
+        "ng_down": {"label": "NG-VIX ≥ 25 · Gas falling (Capitulation)", **stat_block(hi_mask & (r_ng21 <= 0))},
+    }
+
+    # Rolling 63d correlation regimes
+    corr_regimes = []
+    for clbl, cm in [
+        ("Strong inverse (≤ −0.20)", rcorr63 <= -0.20),
+        ("Mild inverse (−0.20 to 0)", (rcorr63 > -0.20) & (rcorr63 < 0.0)),
+        ("Mild positive (0 to +0.20)", (rcorr63 >= 0.0) & (rcorr63 < 0.20)),
+        ("Strong positive (≥ +0.20)", rcorr63 >= 0.20),
+    ]:
+        corr_regimes.append({"label": clbl, **stat_block(np.isfinite(rcorr63) & cm)})
+
+    # Unconditional NG1 21d direction
+    ng_direction = [
+        {"label": "NG1 up (> 0%)", **stat_block(r_ng21 > 0)},
+        {"label": "NG1 down (≤ 0%)", **stat_block(r_ng21 <= 0)},
+        {"label": "NG1 surge (≥ +10%)", **stat_block(r_ng21 >= STRONG_NG)},
+        {"label": "NG1 slump (≤ −10%)", **stat_block(r_ng21 <= -STRONG_NG)},
+    ]
+
+    # Latest reading
+    last = T - 1
+    l_spy21 = float(r_spy21[last])
+    l_ng21 = float(r_ng21[last])
+    if l_spy21 > 0 and l_ng21 > 0:
+        l_quad = "follows_pump"
+    elif l_spy21 > 0 and l_ng21 <= 0:
+        l_quad = "against_pump"
+    elif l_spy21 <= 0 and l_ng21 > 0:
+        l_quad = "against_dump"
+    else:
+        l_quad = "follows_dump"
+
+    l_nv = float(ng_vix[last])
+    nv_hist = ng_vix[m_full]
+    l_pctile = float((nv_hist < l_nv).mean() * 100)
+
+    ng_vix_obj = {
+        "params": {
+            "win": NGVIX_WIN, "corr_win": CORR_WIN,
+            "ng_scale": NG_SCALE, "spy_scale": SPY_SCALE,
+            "w_vol": W_VOL, "w_div": W_DIV, "w_flush": W_FLUSH,
+            "strong_spy": STRONG_SPY, "strong_ng": STRONG_NG,
+            "buckets": VIX_BUCKETS, "high_threshold": HIGH_NGVIX,
+        },
+        "latest": {
+            "date": ds(last),
+            "ng": rnd(df["ng"].iloc[last], 3),
+            "spy": rnd(spy[last], 2),
+            "vix": rnd(vix[last], 1),
+            "ng_vix": rnd(l_nv, 1),
+            "pctile": rnd(l_pctile, 0),
+            "ng_rv21": rnd(rv_ng21[last], 1),
+            "ng_ret21": rnd(l_ng21, 1),
+            "spy_ret21": rnd(l_spy21, 1),
+            "rcorr63": rnd(rcorr63[last], 2),
+            "quadrant": l_quad,
+            "strong": bool(abs(l_spy21) >= STRONG_SPY and abs(l_ng21) >= STRONG_NG),
+            "bucket": int(np.digitize(l_nv, VIX_BUCKETS)),
+            "polarity": "stagflation" if l_ng21 > 0 else "capitulation",
+            "components": {
+                "vol": rnd(comp_vol[last], 1),
+                "div": rnd(comp_div[last], 1),
+                "flush": rnd(comp_flush[last], 1),
+            },
+        },
+        "summary": {
+            "start_date": ds(0),
+            "sample_start": ds(lo),
+            "end_date": ds(last),
+            "days": int(T),
+            "ng_vix_median": rnd(np.median(nv_hist), 1),
+            "ng_vix_mean": rnd(np.mean(nv_hist), 1),
+            "ng_vix_p90": rnd(np.percentile(nv_hist, 90), 1),
+            "ng_vix_max": rnd(np.max(nv_hist), 1),
+            "vix_median": rnd(np.median(vix[m_full]), 1),
+            "vix_mean": rnd(np.mean(vix[m_full]), 1),
+            "vix_p90": rnd(np.percentile(vix[m_full], 90), 1),
+            "vix_max": rnd(np.max(vix[m_full]), 1),
+            "r_vix": rnd(r_vix, 3),
+            "r_vix_ng_only": rnd(r_vix_ng_only, 3),
+            "partial_r_vix_given_spy": rnd(partial_r, 3),
+            "r_fwd_rv21": rnd(r_fwd_rv21, 3),
+            "corr_horizons": corr_horizons,
+            "lead_lag": lead_lag,
+        },
+        "baseline": baseline,
+        "quadrants": {"all": quads_all, "strong": quads_strong, "splits": splits},
+        "buckets": buckets,
+        "vix_buckets": vix_buckets,
+        "polarity_split": polarity_split,
+        "corr_regimes": corr_regimes,
+        "ng_direction": ng_direction,
+    }
+
+    series_extra = {
+        "spy": [rnd(v, 2) for v in spy],
+        "vix": [rnd(v, 1) for v in vix],
+        "ng_vix": [rnd(v, 1) for v in ng_vix],
+        "rcorr63": [rnd(v, 2) for v in rcorr63],
+        "ng_dir": [1 if (np.isfinite(v) and v > 0) else 0 for v in r_ng21],
+    }
+    return ng_vix_obj, series_extra
 
 
 def find_corrections(price, threshold):
@@ -142,10 +487,13 @@ def main():
     df = pd.DataFrame({"ng": ng_raw, "roll": roll_days(ng_raw.index)})
     df["ret"] = np.log(df["ng"]).diff().where(~df["roll"], 0.0)   # drop contract-switch returns
     df = df.join(closes("^GSPC").rename("sp"), how="inner")
+    df = df.join(closes("SPY", auto_adjust=True).rename("spy"), how="inner")
+    df = df.join(closes("^VIX").rename("vix"), how="inner")
     T, dates = len(df), df.index
     ds = lambda i: dates[i].strftime("%Y-%m-%d")
     g = np.cumsum(df["ret"].fillna(0).to_numpy())     # roll-adjusted log gas level
     sp = df["sp"].to_numpy()
+    ng_vix_obj, series_extra = compute_ng_vix_section(df, g, dates)
 
     # burst[t] = gas gain over the BURST days ending at t; maxb[W][t] = biggest burst ending in (t-W, t].
     burst = (np.exp(pd.Series(g).diff(BURST).to_numpy()) - 1) * 100
@@ -271,15 +619,22 @@ def main():
         "forward": forward,
         "forward_all": forward_all,
         "monthly": monthly,
+        "ng_vix": ng_vix_obj,
         "series": {
             "dates": [d.strftime("%Y-%m-%d") for d in dates],
             "ng": [rnd(v, 3) for v in df["ng"]],
             "sp": [rnd(v, 1) for v in sp],
+            **series_extra,
         },
     }
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
 
+    nv = ng_vix_obj
+    print(f"NG-VIX latest ({nv['latest']['date']}): {nv['latest']['ng_vix']} vs VIX {nv['latest']['vix']} | "
+          f"r(VIX)={nv['summary']['r_vix']} (partial|SPY={nv['summary']['partial_r_vix_given_spy']}, NG-vol-only={nv['summary']['r_vix_ng_only']})")
+    for q in nv["quadrants"]["strong"]:
+        print(f"  strong {q['id']:14s}: n={q['n']:3d}, VIX={q['vix']}, f21={q['f21']}% (p={q['f21_p']}), f126={q['f126']}% (p={q['f126_p']}), DD10={q['dd10_6m']}% (p={q['dd10_6m_p']})")
     print(f"{len(peaks)} major declines")
     for w in windows:
         print(f"  {w['window']}: spike before {w['spiked']}/{w['n']} ({w['spike_pct']}% vs {w['spike_all']}% all days, p={w['spike_p']}); "
@@ -305,6 +660,15 @@ def self_check():
     assert r > 0.99 and p < 0.01
     idx = pd.bdate_range("2024-01-01", "2024-03-15")
     assert [d.strftime("%Y-%m-%d") for d in idx[roll_days(idx)]] == ["2024-01-30", "2024-02-28"]
+    # Verify FFT circular shift matches brute-force exactly on a random array with NaNs
+    arr = rng.normal(size=120)
+    arr[[5, 42, 99]] = np.nan
+    ev = np.array([10, 11, 25, 60, 88])
+    d_fft, p_fft, n_fft = shift_test(arr, ev, 0, len(arr))
+    mu = np.nanmean(arr)
+    bf = np.array([np.nanmean(arr[(ev + s) % len(arr)]) for s in range(len(arr))])
+    assert n_fft == 5 and abs(d_fft - (bf[0] - mu)) < 1e-9
+    assert abs(p_fft - float((np.abs(bf - mu) >= abs(bf[0] - mu) - 1e-10).mean())) < 1e-9
 
 
 if __name__ == "__main__":
