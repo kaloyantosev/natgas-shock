@@ -10,6 +10,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
 </head>
 <body>
   <header class="top">
@@ -39,15 +41,18 @@
       <figure class="fig">
         <div class="fig-head">
           <div class="legend" id="legend-ngvix"></div>
-          <div class="seg" id="ngvix-range" role="tablist" aria-label="NG-VIX chart timeframe">
-            <button type="button" class="active" data-range="all">All (2000–Now)</button>
-            <button type="button" data-range="2020">2020–Now</button>
-            <button type="button" data-range="2007">2007–2012</button>
-            <button type="button" data-range="2000">2000–2006</button>
+          <div class="fig-controls">
+            <div class="seg" id="ngvix-range" role="tablist" aria-label="NG-VIX chart timeframe">
+              <button type="button" class="active" data-range="all">All (2000–Now)</button>
+              <button type="button" data-range="2020">2020–Now</button>
+              <button type="button" data-range="2007">2007–2012</button>
+              <button type="button" data-range="2000">2000–2006</button>
+            </div>
+            <button type="button" class="reset-btn" id="ngvix-reset" hidden>Reset zoom</button>
           </div>
         </div>
         <div class="fig-box tall"><canvas id="ngvix-chart" aria-label="NG-VIX overlaid on real VIX with SPY below since 2000"></canvas></div>
-        <figcaption id="ngvix-caption"><b>Figure 1.</b> Top: <b>NG-VIX</b> (amber) overlaid on CBOE <b>^VIX</b> (dashed) on the same scale, with reference lines at 20 and 30. Shaded bands mark days with NG-VIX ≥ 25: crimson when gas is rising (stagflation fear), emerald when gas is falling (capitulation flush). Bottom: <b>SPY</b> total-return index (log scale).</figcaption>
+        <figcaption id="ngvix-caption"><b>Figure 1.</b> Top: <b>NG-VIX</b> (amber) overlaid on CBOE <b>^VIX</b> (dashed) on the same scale, with reference lines at 20 and 30. Shaded bands mark days with NG-VIX ≥ 25: crimson when gas is rising (stagflation fear), emerald when gas is falling (capitulation flush). Bottom: <b>SPY</b> total-return index (log scale). <em>Scroll to zoom, drag to pan, Shift+drag to box-zoom, double-click to reset.</em></figcaption>
       </figure>
 
       <div class="stats four" id="ngvix-stats" style="margin-top:12px"></div>

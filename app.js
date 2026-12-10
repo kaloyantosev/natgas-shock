@@ -186,6 +186,11 @@ function renderNgVixSection(nv, series) {
       beforeDatasetsDraw(chart) {
         const { ctx, chartArea: a, scales: { x, vix } } = chart;
         ctx.save();
+        ctx.beginPath();
+        ctx.rect(a.left, a.top, a.right - a.left, a.bottom - a.top);
+        ctx.clip();
+        const lo = Math.max(0, Math.floor(x.min ?? 0));
+        const hi = Math.min(nvSlice.length - 1, Math.ceil(x.max ?? nvSlice.length - 1));
         // Shade contiguous runs where NG-VIX >= 25 by gas direction
         let runStart = -1;
         let runDir = -1;
@@ -197,7 +202,7 @@ function renderNgVixSection(nv, series) {
           ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
           runStart = -1;
         };
-        for (let i = 0; i < nvSlice.length; i++) {
+        for (let i = lo; i <= hi; i++) {
           const v = nvSlice[i];
           if (v != null && v >= 25) {
             if (runStart < 0) { runStart = i; runDir = dirSlice[i]; }
@@ -206,7 +211,7 @@ function renderNgVixSection(nv, series) {
             flushRun(i - 1);
           }
         }
-        flushRun(nvSlice.length - 1);
+        flushRun(hi);
         // Reference lines at 20 and 30 on VIX scale
         [20, 30].forEach((lvl) => {
           const py = vix.getPixelForValue(lvl);
@@ -220,8 +225,14 @@ function renderNgVixSection(nv, series) {
       },
     };
 
+    const resetBtn = $('ngvix-reset');
+    const syncReset = ({ chart }) => {
+      if (resetBtn) resetBtn.hidden = !chart.isZoomedOrPanned();
+    };
+    if (resetBtn) resetBtn.hidden = true;
+
     if (ngvixChartInstance) ngvixChartInstance.destroy();
-    const yearStep = dates.length > 3500 ? 5 : 1;
+    const accent = css('--accent');
     ngvixChartInstance = new Chart($('ngvix-chart'), {
       type: 'line',
       data: {
@@ -247,16 +258,30 @@ function renderNgVixSection(nv, series) {
               },
             },
           },
+          zoom: {
+            limits: { x: { min: 'original', max: 'original', minRange: 20 } },
+            pan: { enabled: true, mode: 'x', onPanComplete: syncReset },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              drag: { enabled: true, modifierKey: 'shift', backgroundColor: rgba(accent, 0.14), borderColor: accent, borderWidth: 1 },
+              mode: 'x',
+              onZoomComplete: syncReset,
+            },
+          },
         },
         scales: {
           x: {
             grid: { display: false },
             ticks: {
               maxRotation: 0,
-              autoSkip: false,
-              callback: (v, i) => {
-                const yr = dates[i].slice(0, 4);
-                return i > 0 && yr !== dates[i - 1].slice(0, 4) && (+yr % yearStep === 0) ? yr : null;
+              autoSkip: true,
+              maxTicksLimit: 9,
+              callback(val) {
+                const d = dates[val];
+                if (!d) return '';
+                const span = (this.max ?? dates.length) - (this.min ?? 0);
+                return span > 700 ? d.slice(0, 4) : span > 120 ? d.slice(0, 7) : d.slice(5);
               },
             },
           },
@@ -266,7 +291,7 @@ function renderNgVixSection(nv, series) {
             stackWeight: 1.6,
             position: 'left',
             grid: { color: css('--line') },
-            ticks: { callback: (v) => ([50, 100, 200, 400, 700].includes(v) ? `$${v}` : null) },
+            ticks: { callback: (v) => ([50, 75, 100, 150, 200, 300, 400, 500, 600, 700, 800].includes(v) ? `$${v}` : null) },
           },
           vix: {
             type: 'linear',
@@ -291,6 +316,15 @@ function renderNgVixSection(nv, series) {
     if (!btn) return;
     $('ngvix-range').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
     drawRange(btn.dataset.range);
+  });
+  $('ngvix-reset')?.addEventListener('click', () => {
+    ngvixChartInstance?.resetZoom();
+    $('ngvix-reset').hidden = true;
+  });
+  $('ngvix-chart').addEventListener('dblclick', () => {
+    ngvixChartInstance?.resetZoom();
+    const btn = $('ngvix-reset');
+    if (btn) btn.hidden = true;
   });
 }
 
